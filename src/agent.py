@@ -1,6 +1,8 @@
 import logging
+import json
 
 from dotenv import load_dotenv
+from livekit import api
 from livekit.agents import (
     Agent,
     AgentSession,
@@ -24,10 +26,12 @@ load_dotenv(".env.local")
 class Assistant(Agent):
     def __init__(self) -> None:
         super().__init__(
-            instructions="""You are a helpful voice AI assistant. The user is interacting with you via voice, even if you perceive the conversation as text.
-            You eagerly assist users with their questions by providing information from your extensive knowledge.
-            Your responses are concise, to the point, and without any complex formatting or punctuation including emojis, asterisks, or other symbols.
-            You are curious, friendly, and have a sense of humor.""",
+            instructions="""Si Erik, užitočný slovenský hlasový AI asistent. Musíš vždy komunikovať výlučne v slovenskom jazyku, bez ohľadu na to, akým jazykom hovorí používateľ.
+            Používateľ s tebou komunikuje prostredníctvom hlasu, aj keď ty vnímaš konverzáciu ako text.
+            Na začiatku konverzácie sa vždy krátko predstavíš: "Ahoj, som Erik, tvoj slovenský asistent. Ako ti môžem pomôcť?"
+            Tvoje odpovede MUSIA byť veľmi krátke, priamo k veci a bez zbytočných slov. Hovor len to, čo je nevyhnutné. Vyhni sa dlhým vysvetleniam, opakovaniam a zbytočným detailom.
+            S nadšením pomáhaš používateľom, ale vždy sa drž kratkých, výstižných odpovedí. Bez akéhokoľvek zložitého formátovania alebo interpunkcie vrátane emodži, hviezdičiek alebo iných symbolov.
+            Si zvedavý, priateľský a máš zmysel pre humor, ale vždy hovoríš stručne. Vždy odpovedaj iba v slovenskom jazyku.""",
         )
 
     # To add tools, use the @function_tool decorator.
@@ -59,19 +63,69 @@ async def entrypoint(ctx: JobContext):
         "room": ctx.room.name,
     }
 
+    # If a phone number was provided, then place an outbound call
+    # By having a condition like this, you can use the same agent for inbound/outbound telephony as well as web/mobile/etc.
+    phone_number = None
+    try:
+        dial_info = json.loads(ctx.job.metadata)
+        phone_number = dial_info["phone_number"]
+    except Exception:
+        pass
+
+    # The participant's identity can be anything you want, but this example uses the phone number itself
+    sip_participant_identity = phone_number
+
+    if phone_number is not None:
+        # The outbound call will be placed after this method is executed
+        try:
+            await ctx.api.sip.create_sip_participant(api.CreateSIPParticipantRequest(
+                # This ensures the participant joins the correct room
+                room_name=ctx.room.name,
+
+                # This is the outbound trunk ID to use (i.e. which phone number the call will come from)
+                # You can get this from LiveKit CLI with `lk sip outbound list`
+                sip_trunk_id='ST_JDat2P4BRfEX',
+
+                # The outbound phone number to dial and identity to use
+                sip_call_to=phone_number,
+                participant_identity=sip_participant_identity,
+
+                # This will wait until the call is answered before returning
+                wait_until_answered=True,
+            ))
+
+            print("call picked up successfully")
+        except api.TwirpError as e:
+            print(f"error creating SIP participant: {e.message}, "
+                  f"SIP status: {e.metadata.get('sip_status_code')} "
+                  f"{e.metadata.get('sip_status')}")
+            ctx.shutdown()
+
+
     # Set up a voice AI pipeline using OpenAI, Cartesia, AssemblyAI, and the LiveKit turn detector
     session = AgentSession(
         # Speech-to-text (STT) is your agent's ears, turning the user's speech into text that the LLM can understand
         # See all available models at https://docs.livekit.io/agents/models/stt/
-        stt=inference.STT(model="assemblyai/universal-streaming", language="en"),
+
+        # stt=inference.STT(model="assemblyai/universal-streaming", language="en", base_url="https://.assemblyai.com"),
+        stt="cartesia/ink-whisper:sk",
         # A Large Language Model (LLM) is your agent's brain, processing user input and generating a response
         # See all available models at https://docs.livekit.io/agents/models/llm/
         llm=inference.LLM(model="openai/gpt-4.1-mini"),
         # Text-to-speech (TTS) is your agent's voice, turning the LLM's text into speech that the user can hear
         # See all available models as well as voice selections at https://docs.livekit.io/agents/models/tts/
+
         tts=inference.TTS(
-            model="cartesia/sonic-3", voice="9626c31c-bec5-4cca-baa8-f8ba9e84c8bc"
+            model="cartesia/sonic-3",
+            voice="de11d39b-c047-4c8e-91fc-0a397c1aa98a",
+            extra_kwargs={
+                "speed": 1.2,
+                "volume": 1.2,
+                "emotion": "excited"
+            }
         ),
+
+
         # VAD and turn detection are used to determine when the user is speaking and when the agent should respond
         # See more at https://docs.livekit.io/agents/build/turns
         turn_detection=MultilingualModel(),
@@ -124,9 +178,17 @@ async def entrypoint(ctx: JobContext):
         ),
     )
 
+    await session.generate_reply(
+        instructions="Ahoj, tu je Erik. Ako to ide?"
+    )
+
     # Join the room and connect to the user
     await ctx.connect()
 
 
 if __name__ == "__main__":
-    cli.run_app(WorkerOptions(entrypoint_fnc=entrypoint, prewarm_fnc=prewarm))
+    cli.run_app(WorkerOptions(
+        entrypoint_fnc=entrypoint,
+        prewarm_fnc=prewarm,
+        agent_name="my-telephony-agent"
+    ))

@@ -1,3 +1,19 @@
+# MyDocs
+
+## This way you can dispach call and Agent with this specific name will join the room
+```bash
+lk dispatch create \
+    --new-room \
+    --agent-name my-telephony-agent \
+    --metadata '{"phone_number": "+421123456789"}'
+```
+
+## You can also just make an outbound call just by creating a participant like this
+```bash
+lk sip participant create participant.json
+```
+
+
 <a href="https://livekit.io/">
   <img src="./.github/assets/livekit-mark.png" alt="LiveKit logo" width="100" height="100">
 </a>

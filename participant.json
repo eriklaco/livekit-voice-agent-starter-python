@@ -1,7 +1,7 @@
 {
   "sip_number": "+14783959432",
   "sip_trunk_id": "ST_JDat2P4BRfEX",
-  "sip_call_to": "+421902299632",
+  "sip_call_to": "+421123456789",
   "room_name": "open-room",
   "participant_identity": "sip-test",
   "participant_name": "Test call participant",
